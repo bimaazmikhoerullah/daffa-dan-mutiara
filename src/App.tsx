@@ -1102,7 +1102,7 @@ export default function App() {
                     <p className="text-steelBlue font-bold text-base mb-4 tracking-wide uppercase">MINGGU, 13 Desember 2026</p>
                     <div className="text-slate-600 text-sm space-y-2 mb-6 border-y border-powderBlue/40 py-4">
                       <p>
-                        <strong>Pukul:</strong> 11.00 WIB s/d 19.00 WIB
+                        <strong>Pukul:</strong> 11.00 WIB s/d 17.00 WIB
                       </p>
                       <p>
                         <strong>Tempat:</strong> Wisma Karya RW 06
