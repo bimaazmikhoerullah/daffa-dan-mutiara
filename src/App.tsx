@@ -5,19 +5,13 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  getWishes,
-  renderWishes,
-  saveWish,
-} from './script.js';
-
-interface WishItem {
-  id: string;
-  name: string;
-  status: string;
-  message: string;
-  createdAt: number;
-  formattedDate: string;
-}
+  createWish,
+  subscribeToWishes,
+  validateWishInput,
+  WISH_MESSAGE_MAX_LENGTH,
+  WISH_NAME_MAX_LENGTH,
+  type WishRecord,
+} from './firebase.ts';
 
 interface YTPlayer {
   playVideo: () => void;
@@ -88,7 +82,10 @@ export default function App() {
   const [guestName, setGuestName] = useState('');
   const [attendanceStatus, setAttendanceStatus] = useState('Hadir');
   const [guestMessage, setGuestMessage] = useState('');
-  const [wishes, setWishes] = useState<WishItem[]>(() => renderWishes(getWishes()));
+  const [wishes, setWishes] = useState<WishRecord[]>([]);
+  const [isLoadingWishes, setIsLoadingWishes] = useState(true);
+  const [wishesLoadError, setWishesLoadError] = useState('');
+  const [isSubmittingWish, setIsSubmittingWish] = useState(false);
   const [countPop, setCountPop] = useState(false);
   const [formError, setFormError] = useState('');
   const [formSuccess, setFormSuccess] = useState('');
@@ -569,11 +566,25 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const handleStorageSync = () => {
-      setWishes(renderWishes(getWishes()));
-    };
-    window.addEventListener('storage', handleStorageSync);
-    return () => window.removeEventListener('storage', handleStorageSync);
+    const unsubscribe = subscribeToWishes(
+      (items) => {
+        setWishes((prev) => {
+          if (prev.length > 0 && items.length > prev.length) {
+            setCountPop(true);
+            window.setTimeout(() => setCountPop(false), 350);
+          }
+          return items;
+        });
+        setIsLoadingWishes(false);
+        setWishesLoadError('');
+      },
+      (errorMsg) => {
+        setIsLoadingWishes(false);
+        setWishesLoadError(errorMsg);
+      }
+    );
+
+    return () => unsubscribe();
   }, []);
 
   const triggerToast = (message: string) => {
@@ -593,37 +604,45 @@ export default function App() {
     });
   };
 
-  const handleRsvpSubmit = (e: React.FormEvent) => {
+  const handleRsvpSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingWish) return;
+
     setFormError('');
     setFormSuccess('');
 
-    const result = saveWish({
+    const validation = validateWishInput({
       name: guestName,
       status: attendanceStatus,
       message: guestMessage,
     });
 
-    if (!result.ok) {
-      setFormError(result.error);
+    if (!validation.ok) {
+      setFormError(validation.error);
       return;
     }
 
-    const updated = renderWishes(result.wishes);
-    setWishes(updated);
-    setNewlyAddedId(result.wish.id);
-    setCountPop(true);
-    window.setTimeout(() => setCountPop(false), 350);
+    setIsSubmittingWish(true);
+    try {
+      const createdId = await createWish(validation.data);
+      setNewlyAddedId(createdId);
+      setCountPop(true);
+      window.setTimeout(() => setCountPop(false), 350);
 
-    setGuestName('');
-    setAttendanceStatus('Hadir');
-    setGuestMessage('');
-    setFormSuccess('Terima kasih! Ucapan & doa restu Anda berhasil tersimpan.');
-    triggerToast('Ucapan & doa restu berhasil dikirim! ✨');
+      setGuestName('');
+      setAttendanceStatus('Hadir');
+      setGuestMessage('');
+      setFormSuccess('Terima kasih! Ucapan & doa restu Anda berhasil tersimpan.');
+      triggerToast('Ucapan & doa restu berhasil dikirim! ✨');
 
-    window.setTimeout(() => {
-      setFormSuccess('');
-    }, 4500);
+      window.setTimeout(() => {
+        setFormSuccess('');
+      }, 4500);
+    } catch {
+      setFormError('Gagal mengirim ucapan. Pastikan koneksi internet aktif lalu coba kembali.');
+    } finally {
+      setIsSubmittingWish(false);
+    }
   };
 
   return (
@@ -1260,8 +1279,9 @@ export default function App() {
                         </label>
                         <input
                           className="w-full text-base sm:text-sm rounded-xl border border-slate-200 px-3 py-2.5 sm:py-2 focus:border-steelBlue focus:ring-1 focus:ring-steelBlue outline-none transition bg-white/90"
+                          disabled={isSubmittingWish}
                           id="guestName"
-                          maxLength={80}
+                          maxLength={WISH_NAME_MAX_LENGTH}
                           onChange={(e) => {
                             setGuestName(e.target.value);
                             if (formError) setFormError('');
@@ -1278,6 +1298,7 @@ export default function App() {
                         </label>
                         <select
                           className="w-full text-base sm:text-sm rounded-xl border border-slate-200 px-3 py-2.5 sm:py-2 focus:border-steelBlue focus:ring-1 focus:ring-steelBlue outline-none transition bg-white/90"
+                          disabled={isSubmittingWish}
                           id="attendanceStatus"
                           onChange={(e) => setAttendanceStatus(e.target.value)}
                           value={attendanceStatus}
@@ -1293,8 +1314,9 @@ export default function App() {
                         </label>
                         <textarea
                           className="w-full text-base sm:text-sm rounded-xl border border-slate-200 px-3 py-2.5 sm:py-2 focus:border-steelBlue focus:ring-1 focus:ring-steelBlue outline-none transition bg-white/90"
+                          disabled={isSubmittingWish}
                           id="guestMessage"
-                          maxLength={500}
+                          maxLength={WISH_MESSAGE_MAX_LENGTH}
                           onChange={(e) => {
                             setGuestMessage(e.target.value);
                             if (formError) setFormError('');
@@ -1306,10 +1328,11 @@ export default function App() {
                         />
                       </div>
                       <button
-                        className="btn-interactive w-full py-3 min-h-[44px] bg-midnight text-white text-sm font-semibold rounded-xl shadow-md cursor-pointer"
+                        className="btn-interactive w-full py-3 min-h-[44px] bg-midnight text-white text-sm font-semibold rounded-xl shadow-md cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
+                        disabled={isSubmittingWish}
                         type="submit"
                       >
-                        Kirim Ucapan
+                        {isSubmittingWish ? 'Mengirim Ucapan...' : 'Kirim Ucapan'}
                       </button>
                     </form>
                   </div>
@@ -1332,7 +1355,20 @@ export default function App() {
                       </span>
                     </h3>
                     <div className="flex-1 overflow-y-auto overscroll-contain space-y-3 pr-1 sm:pr-2 scrollbar-thin scrollbar-thumb-powderBlue" id="wishesContainer">
-                      {wishes.length === 0 ? (
+                      {isLoadingWishes ? (
+                        <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8 rounded-2xl border border-dashed border-powderBlue/70 bg-white/75">
+                          <div className="w-8 h-8 rounded-full border-2 border-powderBlue border-t-midnight animate-spin mb-3" />
+                          <p className="text-xs font-medium text-steelBlue">
+                            Memuat doa &amp; ucapan tamu...
+                          </p>
+                        </div>
+                      ) : wishesLoadError ? (
+                        <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8 rounded-2xl border border-dashed border-rose-200 bg-rose-50/70">
+                          <p className="text-xs font-medium text-rose-700 max-w-xs leading-relaxed">
+                            {wishesLoadError}
+                          </p>
+                        </div>
+                      ) : wishes.length === 0 ? (
                         <div className="h-full flex flex-col items-center justify-center text-center px-4 py-8 rounded-2xl border border-dashed border-powderBlue/70 bg-white/75">
                           <div className="w-12 h-12 rounded-full bg-softSky text-steelBlue flex items-center justify-center mb-3 shadow-inner">
                             <svg className="w-6 h-6 fill-current" viewBox="0 0 24 24">
